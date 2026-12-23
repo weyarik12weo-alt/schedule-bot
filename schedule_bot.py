@@ -1,6 +1,5 @@
 import json
 import logging
-import io
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from telegram.ext import (
 # ==================== НАСТРОЙКИ ====================
 TOKEN = "9181575370:AAHZ-MVYAc3IAKQtJBlFv4sf97R3OKrBkBM"
 DATA_FILE = Path("schedules.json")
-REMINDER_MINUTES_BEFORE = 10              # за сколько минут напоминать о следующем уроке
+REMINDER_MINUTES_BEFORE = 10              # за сколько минут напоминать
 # ===================================================
 
 logging.basicConfig(
@@ -51,14 +50,6 @@ DAYS = {
 }
 
 def parse_schedule(text: str) -> dict:
-    """
-    Возвращает:
-    {
-        0: [("09:00", "Математика"), ("10:00", "Физика")],
-        1: [...],
-        ...
-    }
-    """
     result = {i: [] for i in range(7)}
     current_day = None
 
@@ -75,51 +66,16 @@ def parse_schedule(text: str) -> dict:
         if current_day is None:
             continue
 
-        # ожидаем формат "09:00 Название урока"
         parts = line.split(maxsplit=1)
         if len(parts) == 2 and ":" in parts[0]:
             time_str, subject = parts
-            # немного чистим время
             time_str = time_str.replace(".", ":").strip()
             result[current_day].append((time_str, subject.strip()))
 
-    # сортируем уроки по времени
     for day in result:
         result[day].sort(key=lambda x: x[0])
 
     return result
-
-# ----------------- OCR (чтение текста с фото) -----------------
-def extract_text_from_image(image_bytes: bytes) -> str:
-    """Достаёт текст с фотографии с помощью Tesseract"""
-    try:
-        import pytesseract
-        from PIL import Image
-        import os
-        from pathlib import Path as P
-    except ImportError:
-        raise RuntimeError(
-            "Не установлены библиотеки для распознавания.\n"
-            "Выполни: python -m pip install pytesseract pillow"
-        )
-
-    # Автоматически ищем tesseract.exe на Windows
-    if os.name == "nt":  # Windows
-        possible_paths = [
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-            r"C:\Users\{}\AppData\Local\Programs\Tesseract-OCR\tesseract.exe".format(os.getenv("USERNAME")),
-            r"C:\Tesseract-OCR\tesseract.exe",
-        ]
-        for path in possible_paths:
-            if P(path).exists():
-                pytesseract.pytesseract.tesseract_cmd = path
-                break
-
-    image = Image.open(io.BytesIO(image_bytes))
-    # rus + eng — чтобы лучше читало и русские, и английские буквы
-    text = pytesseract.image_to_string(image, lang="rus+eng")
-    return text
 
 # ----------------- команды -----------------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -127,17 +83,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Привет! Я бот-напоминалка об уроках.\n\n"
         "Как пользоваться:\n"
         "1. Отправь /set\n"
-        "2. Пришли расписание текстом <b>или фотографией</b>\n\n"
-        "Пример текстом:\n"
+        "2. Пришли расписание текстом\n\n"
+        "Пример:\n"
         "Понедельник:\n"
         "09:00 Математика\n"
-        "10:00 Физика\n\n"
-        "Дополнительные команды:\n"
-        "/my — посмотреть своё расписание\n"
+        "10:00 Физика\n"
+        "11:30 История\n\n"
+        "Вторник:\n"
+        "09:00 Русский\n"
+        "10:00 Химия\n\n"
+        "Команды:\n"
+        "/my — моё расписание\n"
         "/now — какой сейчас урок\n"
-        "/next — какой следующий урок\n"
-        "/help — помощь",
-        parse_mode="HTML"
+        "/next — какой следующий урок"
     )
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -146,19 +104,18 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def set_schedule_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Отправь расписание одним сообщением.\n\n"
-        "Можно:\n"
-        "• текстом\n"
-        "• <b>фотографией</b> (просто кинь фото расписания)\n\n"
-        "Формат текста:\n"
+        "Формат:\n"
         "Понедельник:\n"
         "09:00 Математика\n"
         "10:00 Физика\n\n"
-        "Можно писать сокращённо: Пн, Вт, Ср...",
-        parse_mode="HTML"
+        "Вторник:\n"
+        "09:00 Русский\n"
+        "...\n\n"
+        "Можно писать сокращённо: Пн, Вт, Ср..."
     )
     return WAITING_SCHEDULE
 
-async def set_schedule_from_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def set_schedule_receive(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = str(update.effective_user.id)
     text = update.message.text
 
@@ -171,7 +128,7 @@ async def set_schedule_from_text(update: Update, context: ContextTypes.DEFAULT_T
         total = sum(len(v) for v in schedule.values())
         if total == 0:
             await update.message.reply_text(
-                "Не удалось найти уроки в тексте.\n"
+                "Не удалось найти уроки.\n"
                 "Проверь формат и попробуй ещё раз (/set)."
             )
         else:
@@ -184,72 +141,6 @@ async def set_schedule_from_text(update: Update, context: ContextTypes.DEFAULT_T
         await update.message.reply_text(
             "Не получилось разобрать расписание.\n"
             "Проверь формат и попробуй ещё раз (/set)."
-        )
-
-    return ConversationHandler.END
-
-async def set_schedule_from_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = str(update.effective_user.id)
-
-    await update.message.reply_text("📷 Получил фото, распознаю текст... Подожди немного.")
-
-    try:
-        # Берём фото наибольшего размера
-        photo = update.message.photo[-1]
-        file = await context.bot.get_file(photo.file_id)
-
-        # Скачиваем в память
-        image_bytes = await file.download_as_bytearray()
-
-        # Распознаём текст
-        text = extract_text_from_image(bytes(image_bytes))
-        logger.info(f"OCR result for user {user_id}:\n{text}")
-
-        if not text.strip():
-            await update.message.reply_text(
-                "Не смог прочитать текст на фото.\n"
-                "Попробуй сделать фото чётче или отправь расписание текстом."
-            )
-            return ConversationHandler.END
-
-        # Показываем, что распознали (чтобы пользователь мог проверить)
-        preview = text.strip()
-        if len(preview) > 800:
-            preview = preview[:800] + "..."
-
-        await update.message.reply_text(
-            f"Распознал вот такой текст:\n\n<code>{preview}</code>\n\n"
-            "Сейчас попробую превратить это в расписание...",
-            parse_mode="HTML"
-        )
-
-        schedule = parse_schedule(text)
-        data = load_data()
-        data[user_id] = schedule
-        save_data(data)
-
-        total = sum(len(v) for v in schedule.values())
-        if total == 0:
-            await update.message.reply_text(
-                "Текст распознал, но не нашёл уроки в нужном формате.\n\n"
-                "Лучше всего работает, когда на фото видно:\n"
-                "Понедельник:\n09:00 Математика\n10:00 Физика\n\n"
-                "Можешь отправить текстом через /set."
-            )
-        else:
-            await update.message.reply_text(
-                f"✅ Расписание сохранено с фото! Всего уроков: {total}\n"
-                "Теперь я буду напоминать тебе о них.\n\n"
-                "Проверь командой /my"
-            )
-
-    except RuntimeError as e:
-        await update.message.reply_text(str(e))
-    except Exception as e:
-        logger.exception(e)
-        await update.message.reply_text(
-            "Произошла ошибка при распознавании фото.\n"
-            "Попробуй ещё раз или отправь расписание текстом."
         )
 
     return ConversationHandler.END
@@ -289,7 +180,7 @@ async def now_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     now = datetime.now()
-    weekday = now.weekday()  # 0 = пн
+    weekday = now.weekday()
     current_time = now.strftime("%H:%M")
 
     lessons = schedule.get(str(weekday), schedule.get(weekday, []))
@@ -322,7 +213,6 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
     weekday = now.weekday()
     current_time = now.strftime("%H:%M")
 
-    # ищем следующий урок сегодня
     lessons_today = schedule.get(str(weekday), schedule.get(weekday, []))
     for t, subj in lessons_today:
         if t > current_time:
@@ -332,7 +222,6 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-    # если сегодня больше нет — ищем ближайший в следующие дни
     day_names = ["понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье"]
     for offset in range(1, 8):
         day = (weekday + offset) % 7
@@ -350,19 +239,15 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ----------------- напоминания -----------------
 async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
-    """Запускается каждую минуту и проверяет, кому нужно напомнить"""
     data = load_data()
     now = datetime.now()
     weekday = now.weekday()
     current_time = now.strftime("%H:%M")
-
-    # время, когда нужно напомнить о следующем уроке
     remind_time = (now + timedelta(minutes=REMINDER_MINUTES_BEFORE)).strftime("%H:%M")
 
     for user_id, schedule in data.items():
         lessons = schedule.get(str(weekday), schedule.get(weekday, []))
         for t, subj in lessons:
-            # напоминание за N минут до начала
             if t == remind_time:
                 try:
                     await context.bot.send_message(
@@ -371,9 +256,8 @@ async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
                         parse_mode="HTML"
                     )
                 except Exception as e:
-                    logger.warning(f"Не смог написать пользователю {user_id}: {e}")
+                    logger.warning(f"Не смог написать {user_id}: {e}")
 
-            # сообщение в момент начала урока
             if t == current_time:
                 try:
                     await context.bot.send_message(
@@ -382,7 +266,7 @@ async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
                         parse_mode="HTML"
                     )
                 except Exception as e:
-                    logger.warning(f"Не смог написать пользователю {user_id}: {e}")
+                    logger.warning(f"Не смог написать {user_id}: {e}")
 
 # ----------------- запуск -----------------
 def main():
@@ -392,8 +276,7 @@ def main():
         entry_points=[CommandHandler("set", set_schedule_start)],
         states={
             WAITING_SCHEDULE: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, set_schedule_from_text),
-                MessageHandler(filters.PHOTO, set_schedule_from_photo),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, set_schedule_receive)
             ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
@@ -406,11 +289,10 @@ def main():
     app.add_handler(CommandHandler("now", now_lesson))
     app.add_handler(CommandHandler("next", next_lesson))
 
-    # проверка каждую минуту
     if app.job_queue:
         app.job_queue.run_repeating(check_and_remind, interval=60, first=10)
     else:
-        logger.warning("JobQueue не доступен. Напоминания работать не будут.")
+        logger.warning("JobQueue не доступен")
 
     print("Бот запущен...")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
