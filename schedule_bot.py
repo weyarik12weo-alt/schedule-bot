@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from telegram import Update
 from telegram.ext import (
@@ -17,6 +18,7 @@ from telegram.ext import (
 TOKEN = "9181575370:AAHZ-MVYAc3IAKQtJBlFv4sf97R3OKrBkBM"
 DATA_FILE = Path("schedules.json")
 REMINDER_MINUTES_BEFORE = 10              # за сколько минут напоминать
+MOSCOW = ZoneInfo("Europe/Moscow")        # московское время
 # ===================================================
 
 logging.basicConfig(
@@ -26,6 +28,10 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 WAITING_SCHEDULE = 1
+
+def now_moscow() -> datetime:
+    """Текущее время по Москве"""
+    return datetime.now(MOSCOW)
 
 # ----------------- работа с данными -----------------
 def load_data() -> dict:
@@ -179,7 +185,7 @@ async def now_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Сначала отправь расписание через /set")
         return
 
-    now = datetime.now()
+    now = now_moscow()
     weekday = now.weekday()
     current_time = now.strftime("%H:%M")
 
@@ -209,7 +215,7 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Сначала отправь расписание через /set")
         return
 
-    now = datetime.now()
+    now = now_moscow()
     weekday = now.weekday()
     current_time = now.strftime("%H:%M")
 
@@ -240,7 +246,7 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ----------------- напоминания -----------------
 async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
     data = load_data()
-    now = datetime.now()
+    now = now_moscow()
     weekday = now.weekday()
     current_time = now.strftime("%H:%M")
     remind_time = (now + timedelta(minutes=REMINDER_MINUTES_BEFORE)).strftime("%H:%M")
