@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -93,11 +94,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Пример:\n"
         "Понедельник:\n"
         "09:00 Математика\n"
-        "10:00 Физика\n"
-        "11:30 История\n\n"
-        "Вторник:\n"
-        "09:00 Русский\n"
-        "10:00 Химия\n\n"
+        "10:00 Физика\n\n"
+        "Также можно написать:\n"
+        "напомни через 2 часа разморозить курицу\n\n"
         "Команды:\n"
         "/my — моё расписание\n"
         "/now — какой сейчас урок\n"
@@ -243,7 +242,59 @@ async def next_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text("В расписании больше нет уроков 📭")
 
-# ----------------- напоминания -----------------
+# ----------------- произвольные напоминания -----------------
+TIME_UNITS = {
+    "минуту": 1, "минуты": 1, "минут": 1,
+    "час": 60, "часа": 60, "часов": 60,
+    "день": 1440, "дня": 1440, "дней": 1440,
+}
+
+def parse_custom_reminder(text: str):
+    """Парсит: напомни через 2 часа разморозить курицу"""
+    low = text.lower().strip()
+    m = re.match(r"напомни\s+через\s+(\d+)\s+(\w+)\s+(.+)", low)
+    if not m:
+        return None
+    amount = int(m.group(1))
+    unit = m.group(2)
+    what = m.group(3).strip()
+    if unit not in TIME_UNITS:
+        return None
+    total_minutes = amount * TIME_UNITS[unit]
+    if total_minutes <= 0 or total_minutes > 60 * 24 * 30:  # максимум месяц
+        return None
+    return total_minutes, what
+
+async def custom_reminder_job(context: ContextTypes.DEFAULT_TYPE):
+    job = context.job
+    chat_id = job.chat_id
+    text = job.data
+    await context.bot.send_message(
+        chat_id,
+        f"🔔 Напоминание: {text}"
+    )
+
+async def handle_custom_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    text = update.message.text or ""
+    parsed = parse_custom_reminder(text)
+    if not parsed:
+        return False
+    minutes, what = parsed
+    when = now_moscow() + timedelta(minutes=minutes)
+    context.job_queue.run_once(
+        custom_reminder_job,
+        when=when,
+        chat_id=update.effective_chat.id,
+        data=what,
+        name=f"custom_{update.effective_user.id}_{int(when.timestamp())}"
+    )
+    await update.message.reply_text(
+        f"✅ Напомню через {minutes} мин.: «{what}»\n"
+        f"Время: {when.strftime('%d.%m %H:%M')}"
+    )
+    return True
+
+# ----------------- напоминания уроков -----------------
 async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
     data = load_data()
     now = now_moscow()
@@ -274,6 +325,9 @@ async def check_and_remind(context: ContextTypes.DEFAULT_TYPE):
                 except Exception as e:
                     logger.warning(f"Не смог написать {user_id}: {e}")
 
+async def on_custom_reminder_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await handle_custom_reminder(update, context)
+
 # ----------------- запуск -----------------
 def main():
     app = Application.builder().token(TOKEN).build()
@@ -294,6 +348,11 @@ def main():
     app.add_handler(CommandHandler("my", my_schedule))
     app.add_handler(CommandHandler("now", now_lesson))
     app.add_handler(CommandHandler("next", next_lesson))
+    # Произвольные напоминания
+    app.add_handler(MessageHandler(
+        filters.TEXT & ~filters.COMMAND & filters.Regex(r"(?i)^напомни\s+через"),
+        on_custom_reminder_message
+    ))
 
     if app.job_queue:
         app.job_queue.run_repeating(check_and_remind, interval=60, first=10)
